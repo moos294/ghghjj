@@ -33,7 +33,7 @@ local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 -- ======================== 配置区 ========================
 local CONFIG = {
-    BgImage = "rbxassetid://76679786933932",
+    BgImage = "rbxassetid://8123069377",
 
     Title = "ORIGAMI",
     Subtitle = "BUILD TOOL",
