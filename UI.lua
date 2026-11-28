@@ -33,10 +33,10 @@ local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 -- ======================== 配置区 ========================
 local CONFIG = {
-	BgImage = "rbxasset://b33a43199a0a3f7d776cac641182db83/bg.jpg",
+    BgImage = "rbxassetid://76679786933932",
 
-	Title    = "ORIGAMI",
-	Subtitle = "BUILD TOOL",
+    Title = "ORIGAMI",
+    Subtitle = "BUILD TOOL",
 
 	PanelSize   = UDim2.fromOffset(440, 300),
 	PanelCorner = 12,
