@@ -1692,10 +1692,12 @@ if env then
 	env.OrigamiUI = UI
 end
 
-if CONFIG.AutoDemo then
-	task.spawn(function()
-		__demo()
-	end)
-end
+-- 下载执行即自动建面板（把你的面板内容写在 __demo 里）
+task.spawn(function()
+	local ok, err = pcall(__demo)
+	if not ok then
+		warn("[OrigamiUI] 构建出错: " .. tostring(err))
+	end
+end)
 
 return UI
