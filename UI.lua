@@ -47,7 +47,7 @@ local CONFIG = {
 	MaxWidth = 1000,
 	MaxHeight = 820,
 	StartVisible = true,
-	AutoDemo = false, -- 改成 true，粘贴运行就能立刻看到完整演示
+	AutoDemo = true, -- 已开：执行后立即建面板（文件末尾无条件调用）
 }
 
 local C = {
@@ -204,6 +204,30 @@ function UI.new(cfg)
 			ZIndex = 1,
 		}, main)
 	end
+	-- 背景图加载兜底：2.5 秒内没加载出来就改用程序生成的渐变，避免整块空白
+	if bgImg then
+		task.delay(2.5, function()
+			if not bgImg.Parent then
+				return
+			end
+			local loaded = true
+			pcall(function()
+				loaded = bgImg.IsLoaded
+			end)
+			if not loaded then
+				pcall(function()
+					bgImg.Image = ""
+					bgImg.BackgroundTransparency = 0
+					bgImg.BackgroundColor3 = C.bg
+					grad(bgImg, C.panel, C.accent, 35, NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.45),
+						NumberSequenceKeypoint.new(1, 0.9),
+					}))
+				end)
+				warn("[OrigamiUI] 背景图没加载出来，已切换为渐变。请检查图片ID是否审核通过")
+			end
+		end)
+	end
 	self.bgImg = bgImg
 
 	local shade = new("Frame", {
@@ -231,7 +255,7 @@ function UI.new(cfg)
 	}, main)
 	self.top = top
 
-	new("TextLabel", {
+	self.titleLabel = new("TextLabel", {
 		Text = CONFIG.Title,
 		Font = FONTB,
 		TextSize = 16,
@@ -243,7 +267,7 @@ function UI.new(cfg)
 		ZIndex = 7,
 	}, top)
 
-	new("TextLabel", {
+	self.subLabel = new("TextLabel", {
 		Text = CONFIG.Subtitle,
 		Font = FONT,
 		TextSize = 11,
@@ -1582,6 +1606,18 @@ function UI:SetBackground(id)
 	end
 end
 
+function UI:SetTitle(t)
+	if self.titleLabel then
+		self.titleLabel.Text = tostring(t)
+	end
+end
+
+function UI:SetSubtitle(t)
+	if self.subLabel then
+		self.subLabel.Text = tostring(t)
+	end
+end
+
 function UI:SetBgTransparency(v)
 	if self.bgImg then
 		self.bgImg.ImageTransparency = v or 0.6
@@ -1692,11 +1728,11 @@ if env then
 	env.OrigamiUI = UI
 end
 
--- 下载执行即自动建面板（把你的面板内容写在 __demo 里）
+-- 下载 / 粘贴执行即自动建面板（pcall 保护，出错会 warn 而不是静默）
 task.spawn(function()
 	local ok, err = pcall(__demo)
 	if not ok then
-		warn("[OrigamiUI] 构建出错: " .. tostring(err))
+		warn("[OrigamiUI] 面板构建出错: " .. tostring(err))
 	end
 end)
 
