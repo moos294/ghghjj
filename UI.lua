@@ -45,8 +45,13 @@ local CONFIG = {
 
 	-- 背景图透明度（越小越清楚）
 	BgImageTransparency = 0.34,
+	-- 最小化小方块的尺寸与圆角
+	MiniSize = 46,
+	MiniCorner = 12,
+	-- 展开时面板是否跟着小方块的位置走（false = 两者位置完全分离，各记各的）
+	PanelFollowMini = false,
 	-- 图片加载超时（秒）
-	ImageTimeout = 3.5,
+	ImageTimeout = 4,
 }
 
 local COLOR = {
@@ -109,59 +114,128 @@ local function accentSequence()
 	})
 end
 
--- ======================== 图片：仓库优先 → Roblox 资源 ========================
+-- ======================== 图片：多镜像仓库优先 → Roblox 资源 ========================
+-- 说明：面板创建时立刻挂上 Roblox 资源图（保证一定有背景，不会空白）；
+-- 后台再去仓库拿图，拿到了才替换。仓库图的每一档都验证过「内容真的是图片」才用。
 local IMAGES = {
+	-- 你给的原链接，排第一
+	RepoRawRefs = "https://raw.githubusercontent.com/moos294/ghghjj/refs/heads/main/bg.jpg",
+	-- 同一个文件的标准 raw 形式
 	RepoRaw = "https://raw.githubusercontent.com/moos294/ghghjj/main/bg.jpg",
+	-- 几个尽量绕开线路问题的镜像
 	RepoCDN = "https://cdn.jsdelivr.net/gh/moos294/ghghjj@main/bg.jpg",
+	RepoFastly = "https://fastly.jsdelivr.net/gh/moos294/ghghjj@main/bg.jpg",
+	RepoStatically = "https://cdn.statically.io/gh/moos294/ghghjj/main/bg.jpg",
+	RepoGhproxy = "https://ghproxy.net/https://raw.githubusercontent.com/moos294/ghghjj/main/bg.jpg",
+	RepoGitmirror = "https://raw.gitmirror.com/moos294/ghghjj/main/bg.jpg",
+
+	-- Roblox 资源兜底（这张是终点，不会被覆盖成不存在的图）
 	Asset = "rbxassetid://76679786933932",
 	Fallback = "rbxasset://b33a43199a0a3f7d776cac641182db83/bg.jpg",
 
 	Downloaded = nil,
 	Error = nil,
-	Applied = { panel = "pending", mini = "pending" },
+	LastUrl = nil,
+	Extra = {},
+	Applied = { panel = "pending", mini = "pending", chip = "pending" },
 }
 
-local function safeGlobal(name)
-	local ok, v = pcall(function()
+function IMAGES.Candidates()
+	local list = {
+		IMAGES.RepoRawRefs,
+		IMAGES.RepoRaw,
+		IMAGES.RepoCDN,
+		IMAGES.RepoFastly,
+		IMAGES.RepoStatically,
+		IMAGES.RepoGhproxy,
+		IMAGES.RepoGitmirror,
+	}
+	for _, u in ipairs(IMAGES.Extra) do
+		list[#list + 1] = u
+	end
+	return list
+end
+
+-- 想再加地址：OrigamiUI.Images.Extra[#OrigamiUI.Images.Extra + 1] = "https://..."
+
+-- ======================== 执行器函数解析 ========================
+-- 直接按名字引用（HttpGet / writefile / getcustomasset）：这就是原生 WindUI 的写法，
+-- 对执行器兼容性最好。不要只写 rawget(_G, "HttpGet") —— 有的执行器把函数挂在
+-- 自定义环境里，rawget(_G) 取不到，会静默返回 nil，表现就是「图下不来 / 背景空白」。
+local function getGlobal(name)
+	local ok, fn = pcall(function()
+		if name == "HttpGet" then
+			return HttpGet
+		elseif name == "httpget" then
+			return httpget
+		elseif name == "writefile" then
+			return writefile
+		elseif name == "write_file" then
+			return write_file
+		elseif name == "getcustomasset" then
+			return getcustomasset
+		end
+		return nil
+	end)
+	if ok and type(fn) == "function" then
+		return fn
+	end
+
+	local ok2, fn2 = pcall(function()
 		return rawget(_G, name)
 	end)
+	if ok2 and type(fn2) == "function" then
+		return fn2
+	end
+
+	return nil
+end
+
+local function callGlobal(name, ...)
+	local fn = getGlobal(name)
+	if not fn then
+		return nil
+	end
+	local ok, res = pcall(fn, ...)
 	if ok then
-		return v
+		return res
 	end
 	return nil
 end
 
 local function httpGet(url)
-	local fns = { safeGlobal("HttpGet"), safeGlobal("httpget") }
-
-	pcall(function()
-		if type(game.HttpGet) == "function" then
-			table.insert(fns, game.HttpGet)
-		end
-	end)
-
-	for _, fn in ipairs(fns) do
-		if type(fn) == "function" then
-			local ok, res = pcall(fn, url)
-			if ok and type(res) == "string" and #res > 512 then
-				return res
-			end
-		end
+	local res = callGlobal("HttpGet", url)
+	if type(res) == "string" and #res > 512 then
+		return res
 	end
 
-	local okReq, res = pcall(function()
+	res = callGlobal("httpget", url)
+	if type(res) == "string" and #res > 512 then
+		return res
+	end
+
+	local ok3, res3 = pcall(function()
 		return game:HttpGet(url)
 	end)
-	if okReq and type(res) == "string" and #res > 512 then
-		return res
+	if ok3 and type(res3) == "string" and #res3 > 512 then
+		return res3
+	end
+
+	-- 少数执行器只暴露 request
+	local ok4, res4 = pcall(function()
+		return request({ Url = url, Method = "GET" }).Body
+	end)
+	if ok4 and type(res4) == "string" and #res4 > 512 then
+		return res4
 	end
 
 	return nil
 end
 
+-- 返回 ok, 原因
 local function looksLikeImage(data)
 	if type(data) ~= "string" or #data < 512 then
-		return false
+		return false, "内容太短"
 	end
 	local b1, b2, b3, b4 = string.byte(data, 1, 4)
 	if b1 == 255 and b2 == 216 then
@@ -176,15 +250,28 @@ local function looksLikeImage(data)
 	if b1 == 82 and b2 == 73 and b3 == 70 and b4 == 70 then
 		return true
 	end
-	return false
+	if b1 == 31 and b2 == 139 then
+		return false, "是 gzip 压缩包，执行器没解压"
+	end
+	if b1 == 60 then
+		return false, "是 HTML 页面（404 / 拦截页）"
+	end
+	return false, "不是已知图片格式"
 end
 
 local function toCustomAsset(data, name)
-	local writeFn = safeGlobal("writefile") or safeGlobal("write_file")
-	local assetFn = safeGlobal("getcustomasset")
+	local writeFn = getGlobal("writefile") or getGlobal("write_file")
+	local assetFn = getGlobal("getcustomasset")
 
-	if type(writeFn) ~= "function" or type(assetFn) ~= "function" then
-		return nil, "执行器缺少 writefile / getcustomasset"
+	if not writeFn or not assetFn then
+		local miss = {}
+		if not writeFn then
+			table.insert(miss, "writefile")
+		end
+		if not assetFn then
+			table.insert(miss, "getcustomasset")
+		end
+		return nil, "执行器缺少 " .. table.concat(miss, " / ")
 	end
 
 	local okWrite, errWrite = pcall(writeFn, name, data)
@@ -192,6 +279,7 @@ local function toCustomAsset(data, name)
 		return nil, "writefile 失败: " .. tostring(errWrite)
 	end
 
+	-- 不同执行器对路径形式要求不同，几种都试
 	for _, path in ipairs({ name, "/" .. name, (name:gsub("^/+", "")) }) do
 		local okAsset, res = pcall(assetFn, path)
 		if okAsset and type(res) == "string" and res ~= "" then
@@ -207,47 +295,58 @@ local function fetchRepoImage()
 		return IMAGES.Downloaded
 	end
 
-	for _, url in ipairs({ IMAGES.RepoRaw, IMAGES.RepoCDN }) do
+	local attempt = 0
+	for _, url in ipairs(IMAGES.Candidates()) do
+		attempt = attempt + 1
 		local data = httpGet(url)
-		if data and looksLikeImage(data) then
-			local asset, err = toCustomAsset(data, "origami_bg_v6.jpg")
-			if asset then
-				IMAGES.Downloaded = asset
-				IMAGES.Error = nil
-				return asset
+		if data then
+			local isImage, why = looksLikeImage(data)
+			if isImage then
+				-- 用递增文件名，避免执行器缓存上一版图片
+				local asset, err = toCustomAsset(data, "origami_bg_" .. attempt .. ".jpg")
+				if asset then
+					IMAGES.Downloaded = asset
+					IMAGES.LastUrl = url
+					IMAGES.Error = nil
+					return asset
+				end
+				IMAGES.Error = "第 " .. attempt .. " 个地址拿到了图，但转本地资源失败: " .. tostring(err)
+			else
+				IMAGES.Error = "第 " .. attempt .. " 个地址不是图片（" .. tostring(why) .. "）"
 			end
-			IMAGES.Error = err
-		elseif data then
-			IMAGES.Error = "返回内容不是图片（可能 404 / HTML）"
 		else
-			IMAGES.Error = "HttpGet 不可用或下载失败"
+			IMAGES.Error = "第 " .. attempt .. " 个地址请求失败"
 		end
 	end
 
 	return nil
 end
 
--- 依次试链上的图；用 IsLoaded 确认「真的显示出来了」才停
+-- 依次试链上的图。链的最后一档是终点：到它就不再往后覆盖，
+-- 这样绝不会出现「assetid 加载慢被判失败 → 被换成一张根本不存在的图 → 全白」。
 local function applyImageChain(label, chain, tag)
-	if not label then
+	if not label or not chain or #chain == 0 then
 		return
 	end
 
-	local index = 1
-	local function tryNext()
+	local function try(index)
 		if index > #chain or not label.Parent then
 			return
 		end
 
 		local url = chain[index]
-		index = index + 1
 		label.Image = url
+		IMAGES.Applied[tag] = url
+
+		if index >= #chain then
+			return
+		end
 
 		task.spawn(function()
 			local waited = 0
 			while waited < CONFIG.ImageTimeout do
-				task.wait(0.25)
-				waited = waited + 0.25
+				task.wait(0.2)
+				waited = waited + 0.2
 				if not label.Parent or label.Image ~= url then
 					return
 				end
@@ -260,27 +359,105 @@ local function applyImageChain(label, chain, tag)
 				end
 			end
 			if label.Parent and label.Image == url then
-				tryNext()
+				try(index + 1)
 			end
 		end)
 	end
 
-	tryNext()
+	try(1)
 end
 
-local function resolveImages(panelLabel, miniLabel)
-	local repo = fetchRepoImage()
-	local chain = { IMAGES.Asset, IMAGES.Fallback }
-	if repo then
-		chain = { repo, IMAGES.Asset, IMAGES.Fallback }
+-- 上传到 Roblox 的图有时给的是 Decal id，而 ImageLabel 需要的是 Image id，
+-- 两者编号相邻。若资源图 3 秒内还没加载出来，就试几个相邻 id，避免整块背景空白。
+local ASSET_VARIANTS = {
+	IMAGES.Asset,
+	"rbxassetid://76679786933933",
+	"rbxassetid://76679786933931",
+	"rbxassetid://76679786933934",
+}
+
+local function isLoadedOk(label, url)
+	if not label or not label.Parent or label.Image ~= url then
+		return false
+	end
+	local ok, loaded = pcall(function()
+		return label.IsLoaded
+	end)
+	return ok and loaded == true
+end
+
+local function tryAssetVariants(label)
+	if not label then
+		return
+	end
+	local first = ASSET_VARIANTS[1]
+
+	task.spawn(function()
+		local waited = 0
+		while waited < 3 do
+			task.wait(0.25)
+			waited = waited + 0.25
+			if label.Image ~= first then
+				return
+			end
+			if isLoadedOk(label, first) then
+				return
+			end
+		end
+
+		for i = 2, #ASSET_VARIANTS do
+			if label.Image ~= first then
+				return
+			end
+			local url = ASSET_VARIANTS[i]
+			label.Image = url
+			IMAGES.Applied.panel = url
+
+			local w = 0
+			while w < 2 do
+				task.wait(0.25)
+				w = w + 0.25
+				if label.Image ~= url then
+					return
+				end
+				if isLoadedOk(label, url) then
+					IMAGES.Applied.panel = url
+					return
+				end
+			end
+		end
+	end)
+end
+
+local function resolveImages(panelLabel, miniLabel, chipLabel)
+	local targets = { { panelLabel, "panel" }, { miniLabel, "mini" }, { chipLabel, "chip" } }
+
+	-- 先立刻挂 Roblox 资源图：面板绝不空白
+	for _, item in ipairs(targets) do
+		local lb, tag = item[1], item[2]
+		if lb then
+			lb.Image = IMAGES.Asset
+			IMAGES.Applied[tag] = IMAGES.Asset
+		end
 	end
 
-	if panelLabel then
-		applyImageChain(panelLabel, chain, "panel")
-	end
-	if miniLabel then
-		applyImageChain(miniLabel, chain, "mini")
-	end
+	-- 资源图加载不出来时，自动试相邻 id
+	tryAssetVariants(panelLabel)
+
+	-- 后台去仓库拿，成功才替换
+	task.spawn(function()
+		local repo = fetchRepoImage()
+		if not repo then
+			return
+		end
+		for _, item in ipairs(targets) do
+			local lb, tag = item[1], item[2]
+			if lb and lb.Parent then
+				lb.Image = repo
+				IMAGES.Applied[tag] = repo
+			end
+		end
+	end)
 end
 
 -- ======================== 根 GUI ========================
@@ -502,6 +679,43 @@ end
 local closeBtn = makeHeaderButton("✕", COLOR.Danger, 1)
 local minBtn = makeHeaderButton("－", COLOR.Accent2, 2)
 
+-- 顶部一抹极淡的高光，让整块面板有玻璃反光的感觉
+local topGloss = new("Frame", {
+	Name = "TopGloss",
+	Size = UDim2.new(1, 0, 0, 44),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0.94,
+	BorderSizePixel = 0,
+	ZIndex = 3,
+}, panel)
+corner(topGloss, CONFIG.CornerRadius)
+new("UIGradient", {
+	Rotation = 90,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.72),
+		NumberSequenceKeypoint.new(1, 1),
+	}),
+}, topGloss)
+
+-- 顶栏底部的分割线：中间亮、两端淡
+local headerLine = new("Frame", {
+	Name = "HeaderLine",
+	Position = UDim2.new(0, 10, 0, CONFIG.HeaderHeight - 1),
+	Size = UDim2.new(1, -20, 0, 1),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0.88,
+	BorderSizePixel = 0,
+	ZIndex = 6,
+}, header)
+new("UIGradient", {
+	Rotation = 0,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.7),
+		NumberSequenceKeypoint.new(1, 1),
+	}),
+}, headerLine)
+
 -- 主体：左侧标签栏 + 右侧内容
 local tabHost = new("Frame", {
 	Name = "TabHost",
@@ -553,13 +767,14 @@ local footerText = new("TextLabel", {
 }, footer)
 
 -- ======================== 小方块（最小化） ========================
-local MINI_SIZE = 62
+-- 位置与面板完全独立：各自记住自己最后被拖到的地方
+local MINI_SIZE = CONFIG.MiniSize or 46
 
 local miniBtn = new("TextButton", {
 	Name = "Mini",
 	Size = UDim2.fromOffset(MINI_SIZE, MINI_SIZE),
 	BackgroundColor3 = COLOR.Panel,
-	BackgroundTransparency = 0,
+	BackgroundTransparency = 0.04,
 	BorderSizePixel = 0,
 	AutoButtonColor = false,
 	Text = "",
@@ -567,7 +782,7 @@ local miniBtn = new("TextButton", {
 	ZIndex = 20,
 	Parent = gui,
 })
-corner(miniBtn, 14)
+corner(miniBtn, CONFIG.MiniCorner or 12)
 
 local miniScale = new("UIScale", { Scale = 1 }, miniBtn)
 
@@ -581,10 +796,49 @@ local miniImage = new("ImageLabel", {
 	ImageTransparency = 0,
 	ZIndex = 21,
 }, miniBtn)
-corner(miniImage, 14)
+corner(miniImage, CONFIG.MiniCorner or 12)
 
-local miniStroke = stroke(miniBtn, COLOR.Accent, 0.25, 1.5)
+-- 两层描边：外层渐变彩环 + 内层细白高光，做出玻璃边框的质感
+local miniStroke = stroke(miniBtn, COLOR.Accent, 0.12, 1.6)
 local miniGrad = new("UIGradient", { Name = "MiniGrad", Color = accentSequence(), Rotation = 0 }, miniStroke)
+stroke(miniImage, Color3.fromRGB(255, 255, 255), 0.7, 1)
+
+-- 顶部一抹高光：让方块看起来是立体的，而不是一张平贴图
+local miniGloss = new("Frame", {
+	Name = "Gloss",
+	Size = UDim2.new(1, -8, 0, 13),
+	Position = UDim2.fromOffset(4, 3),
+	BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+	BackgroundTransparency = 0.84,
+	BorderSizePixel = 0,
+	ZIndex = 22,
+}, miniBtn)
+corner(miniGloss, 6)
+new("UIGradient", {
+	Rotation = 90,
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.5),
+		NumberSequenceKeypoint.new(1, 1),
+	}),
+}, miniGloss)
+
+-- 方块的交互反馈：悬停微放大、按下回弹（全部 Tween，不跟帧）
+miniBtn.MouseEnter:Connect(function()
+	tween(miniScale, 0.16, { Scale = 1.08 }, Enum.EasingStyle.Quad)
+end)
+miniBtn.MouseLeave:Connect(function()
+	if miniBtn.Visible then
+		tween(miniScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quad)
+	end
+end)
+miniBtn.MouseButton1Down:Connect(function()
+	tween(miniScale, 0.09, { Scale = 0.92 }, Enum.EasingStyle.Quad)
+end)
+miniBtn.MouseButton1Up:Connect(function()
+	if miniBtn.Visible then
+		tween(miniScale, 0.22, { Scale = 1 }, Enum.EasingStyle.Back)
+	end
+end)
 
 -- ======================== 关闭后的小恢复点 ========================
 local chip = new("TextButton", {
@@ -718,15 +972,19 @@ local function openWindow()
 	tween(panelScale, CONFIG.OpenTime, { Scale = BASE_SCALE }, Enum.EasingStyle.Back)
 end
 
+-- 最小化与展开的位置完全分离：
+--   · 小方块有自己记住的位置，第一次最小化时才落在面板旁边，之后永远待在你拖到的地方
+--   · 面板有自己记住的位置，展开时原样回到它上次所在处，不跟着方块跑
+-- 若你就是想让面板「跟着方块展开」，把 CONFIG.PanelFollowMini 改成 true 即可
+local MINI_DROP_X = 18
+local MINI_DROP_Y = 18
+local miniPlaced = false
+
 local function minimizeWindow()
 	if state ~= "open" then
 		return
 	end
 	state = "mini"
-
-	local as = panel.AbsoluteSize
-	local x = math.clamp(panel.Position.X.Offset, 0, math.max(0, workspace.CurrentCamera.ViewportSize.X - MINI_SIZE))
-	local y = math.clamp(panel.Position.Y.Offset, 0, math.max(0, workspace.CurrentCamera.ViewportSize.Y - MINI_SIZE))
 
 	local tw = tween(panelScale, 0.18, { Scale = BASE_SCALE * 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 	tween(panel, 0.18, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
@@ -736,14 +994,19 @@ local function minimizeWindow()
 			return
 		end
 		panel.Visible = false
-		miniBtn.Position = UDim2.fromOffset(x, y)
-		miniBtn.Visible = true
-		miniScale.Scale = 0.55
-		tween(miniScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
-		if as then
-			-- 用于日志/调试：记录收起时面板尺寸
-			panel:SetAttribute("LastSize", Vector2.new(as.X, as.Y))
+
+		-- 只有第一次才把方块放到面板旁边；之后方块保持用户自己拖到的位置
+		if not miniPlaced then
+			miniPlaced = true
+			local vp = workspace.CurrentCamera.ViewportSize
+			local x = math.clamp(panel.Position.X.Offset + MINI_DROP_X, 0, math.max(0, vp.X - MINI_SIZE))
+			local y = math.clamp(panel.Position.Y.Offset + MINI_DROP_Y, 0, math.max(0, vp.Y - MINI_SIZE))
+			miniBtn.Position = UDim2.fromOffset(x, y)
 		end
+
+		miniBtn.Visible = true
+		miniScale.Scale = 0.6
+		tween(miniScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
 	end)
 end
 
@@ -753,9 +1016,12 @@ local function restoreFromMini()
 	end
 	state = "open"
 
-	local x = math.clamp(miniBtn.Position.X.Offset, 0, math.max(0, workspace.CurrentCamera.ViewportSize.X - CONFIG.PanelWidth))
-	local y = math.clamp(miniBtn.Position.Y.Offset, 0, math.max(0, workspace.CurrentCamera.ViewportSize.Y - CONFIG.PanelHeight))
-	setPanelPos(x, y)
+	if CONFIG.PanelFollowMini then
+		local vp = workspace.CurrentCamera.ViewportSize
+		local x = math.clamp(miniBtn.Position.X.Offset, 0, math.max(0, vp.X - CONFIG.PanelWidth))
+		local y = math.clamp(miniBtn.Position.Y.Offset, 0, math.max(0, vp.Y - CONFIG.PanelHeight))
+		setPanelPos(x, y)
+	end
 
 	miniBtn.Visible = false
 	panel.Visible = true
@@ -882,6 +1148,7 @@ local function loopMiniBreath()
 	if not CONFIG.FxBreath then
 		return
 	end
+	-- 呼吸改到描边透明度上，不占用 UIScale，避免和悬停/按压的缩放打架
 	local function run(up)
 		if not miniBtn.Visible then
 			task.delay(0.8, function()
@@ -889,11 +1156,11 @@ local function loopMiniBreath()
 			end)
 			return
 		end
-		local target = up and 1.06 or 1
+		local target = up and 0.45 or 0.1
 		local tw = TweenService:Create(
-			miniScale,
-			TweenInfo.new(up and 1.6 or 1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
-			{ Scale = target }
+			miniStroke,
+			TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+			{ Transparency = target }
 		)
 		tw.Completed:Once(function()
 			run(not up)
@@ -2299,13 +2566,16 @@ local function CreateTab(title)
 	local indicator = new("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.fromOffset(0, 17),
-		Size = UDim2.fromOffset(3, 14),
+		Size = UDim2.fromOffset(3, 15),
 		BackgroundColor3 = COLOR.Accent,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ZIndex = 7,
 	}, button)
 	corner(indicator, 2)
+	local indicatorGrad = new("UIGradient", { Color = accentSequence(), Rotation = 90 }, indicator)
+	local indicatorStroke = stroke(indicator, COLOR.Accent2, 0.55, 1)
+	indicatorStroke.Transparency = 0.55
 
 	local label = new("TextLabel", {
 		Position = UDim2.fromOffset(13, 0),
@@ -2355,6 +2625,8 @@ local function CreateTab(title)
 		TabButton = button,
 		TabLabel = label,
 		Indicator = indicator,
+		IndicatorGrad = indicatorGrad,
+		IndicatorStroke = indicatorStroke,
 		RowCount = 0,
 		Active = false,
 	}
@@ -3020,6 +3292,12 @@ OrigamiUI.SetAccent = function(color)
 	miniGrad.Color = accentSequence()
 	for _, tabObj in ipairs(tabs) do
 		tabObj.Indicator.BackgroundColor3 = color
+		if tabObj.IndicatorGrad then
+			tabObj.IndicatorGrad.Color = accentSequence()
+		end
+		if tabObj.IndicatorStroke then
+			tabObj.IndicatorStroke.Color = COLOR.Accent2
+		end
 	end
 	return true
 end
@@ -3090,15 +3368,40 @@ end
 OrigamiUI.ReloadImages = function()
 	task.spawn(function()
 		IMAGES.Downloaded = nil
-		local repo = fetchRepoImage()
-		local chain = { IMAGES.Asset, IMAGES.Fallback }
-		if repo then
-			chain = { repo, IMAGES.Asset, IMAGES.Fallback }
+		IMAGES.Error = nil
+		IMAGES.LastUrl = nil
+
+		-- 先回到 Roblox 资源图，保证重新加载期间也不会空白
+		for _, item in ipairs({ { bgImage, "panel" }, { miniImage, "mini" }, { chipIcon, "chip" } }) do
+			local lb, tag = item[1], item[2]
+			if lb then
+				lb.Image = IMAGES.Asset
+				IMAGES.Applied[tag] = IMAGES.Asset
+			end
 		end
-		applyImageChain(bgImage, chain, "panel")
-		applyImageChain(miniImage, chain, "mini")
-		applyImageChain(chipIcon, chain, "chip")
+
+		local repo = fetchRepoImage()
+		if repo then
+			for _, lb in ipairs({ bgImage, miniImage, chipIcon }) do
+				if lb and lb.Parent then
+					lb.Image = repo
+				end
+			end
+			IMAGES.Applied.panel = repo
+			IMAGES.Applied.mini = repo
+			IMAGES.Applied.chip = repo
+		end
 	end)
+end
+
+-- 手动指定图片地址（会插到候选队列最前面，然后重新加载）
+OrigamiUI.AddImageSource = function(url)
+	if type(url) ~= "string" or url == "" then
+		return false
+	end
+	table.insert(IMAGES.Extra, 1, url)
+	OrigamiUI.ReloadImages()
+	return true
 end
 
 OrigamiUI.WindUI = WindUI
@@ -3170,14 +3473,11 @@ OrigamiUI.BuildDemo = BuildDemo
 -- ======================== 启动 ========================
 task.spawn(function()
 	local ok, err = pcall(function()
-		resolveImages(bgImage, miniImage)
+		resolveImages(bgImage, miniImage, chipIcon)
 	end)
 	if not ok then
 		warn("[OrigamiUI] 图片解析失败: " .. tostring(err))
 	end
-	pcall(function()
-		applyImageChain(chipIcon, { IMAGES.Asset, IMAGES.Fallback }, "chip")
-	end)
 end)
 
 if CONFIG.AutoDemo ~= false then
