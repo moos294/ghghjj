@@ -1777,6 +1777,7 @@ local function CreateDropdown(tabObj, title, options, defaultOption, callback, m
 		end
 	end
 
+    local function rebuildItems()
 	for i, opt in ipairs(options) do
 		local item = new("TextButton", {
 			Size = UDim2.new(1, 0, 0, 28),
@@ -1815,7 +1816,7 @@ local function CreateDropdown(tabObj, title, options, defaultOption, callback, m
 			ZIndex = 43,
 		}, item)
 
-		table.insert(items, { Value = opt, Label = label, Dot = dot })
+		table.insert(items, { Value = opt, Label = label, Dot = dot, Button = item })
 
 		item.MouseEnter:Connect(function()
 			tween(item, 0.1, { BackgroundTransparency = 0.9 }, Enum.EasingStyle.Quad)
@@ -1849,6 +1850,8 @@ local function CreateDropdown(tabObj, title, options, defaultOption, callback, m
 			end
 		end)
 	end
+    end
+    rebuildItems()
 
 	paintItems()
 	paintValue()
@@ -1889,6 +1892,15 @@ local function CreateDropdown(tabObj, title, options, defaultOption, callback, m
 			paintValue()
 		end,
 		Close = closeMenu,
+		Refresh = function(newOptions)
+	if type(newOptions) == "table" then
+		options = newOptions
+	end
+	rebuildItems()
+	paintItems()
+	paintValue()
+	contentHeight = #options * 30 + 8
+end,
 	}
 end
 
@@ -2528,9 +2540,20 @@ local function CreateSection(tabObj, text)
 		ZIndex = 5,
 	}, row)
 
-	return { Row = row, SetText = function(t)
-		lbl.Text = tostring(t or "")
-	end }
+local sec = { Row = row, SetText = function(t)
+	lbl.Text = tostring(t or "")
+end }
+return setmetatable(sec, {
+	__index = function(_, key)
+		local fn = tabObj[key]
+		if type(fn) == "function" then
+			return function(_, ...)
+				return fn(tabObj, ...)
+			end
+		end
+		return fn
+	end,
+})
 end
 
 local function CreateSpacer(tabObj, height)
@@ -3000,28 +3023,34 @@ local function CreateTabEx(title)
 	t.CreateToggle = t.Toggle
 
 	t.Slider = function(_, args)
-		args = asTable(args)
-		local range = args.Range or {}
-		local lo = args.Min or range[1] or 0
-		local hi = args.Max or range[2] or 100
-		local def = args.Value
-		if def == nil then
-			def = args.CurrentValue
-		end
-		if def == nil then
-			def = args.Default
-		end
-		return CreateSlider(
-			t,
-			args.Title or args.Name,
-			lo,
-			hi,
-			def or lo,
-			args.Callback,
-			args.Suffix,
-			args.Increment or args.Step
-		)
+	args = asTable(args)
+	local range = args.Range
+	if type(range) ~= "table" then
+		range = type(args.Value) == "table" and args.Value or {}
 	end
+	local lo = args.Min or range.Min or range[1] or 0
+	local hi = args.Max or range.Max or range[2] or 100
+	local def = args.Default
+	if def == nil and type(args.Value) ~= "table" then
+		def = args.Value
+	end
+	if def == nil then
+		def = args.CurrentValue
+	end
+	if def == nil then
+		def = range.Default
+	end
+	return CreateSlider(
+		t,
+		args.Title or args.Name,
+		lo,
+		hi,
+		def or lo,
+		args.Callback,
+		args.Suffix,
+		args.Increment or args.Step
+	)
+end
 	t.CreateSlider = t.Slider
 
 	t.Dropdown = function(_, args)
