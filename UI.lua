@@ -1322,7 +1322,7 @@ local function CreateButton(tabObj, title, callback, desc)
 			ZIndex = 6,
 		}, row)
 	else
-		label.Y.Scale = 0
+		label.TextYAlignment = Enum.TextYAlignment.Center
 		label.Position = UDim2.fromOffset(14, 0)
 		label.Size = UDim2.new(1, -40, 1, 0)
 	end
