@@ -44,7 +44,7 @@ local CONFIG = {
 	FxMiniSpin = true,
 
 	-- 背景图透明度（越小越清楚）
-	BgImageTransparency = 0.34,
+	BgImageTransparency = 0.5,
 	-- 最小化小方块的尺寸与圆角
 	MiniSize = 46,
 	MiniCorner = 12,
@@ -60,8 +60,8 @@ local COLOR = {
 	Row = Color3.fromRGB(255, 255, 255),
 	Sunken = Color3.fromRGB(11, 12, 16),
 	Stroke = Color3.fromRGB(255, 255, 255),
-	Text = Color3.fromRGB(255, 210, 210),
-    TextDim = Color3.fromRGB(220, 150, 151),
+	Text = Color3.fromRGB(255, 30, 30),    -- 主文字：血红色
+TextDim = Color3.fromRGB(200, 50, 50), -- 副文字：暗血红
 	Accent = Color3.fromRGB(124, 92, 255),
 	Accent2 = Color3.fromRGB(61, 214, 245),
 	Danger = Color3.fromRGB(255, 92, 110),
@@ -533,7 +533,7 @@ local bgScrim = new("Frame", {
 	Name = "Scrim",
 	Size = UDim2.fromScale(1, 1),
 	BackgroundColor3 = Color3.fromRGB(8, 9, 13),
-	BackgroundTransparency = 0.62,
+	BackgroundTransparency = 0.5,
 	BorderSizePixel = 0,
 	ZIndex = 2,
 }, panel)
@@ -2436,10 +2436,16 @@ local function CreateLabel(tabObj, text, desc)
 			main.Text = tostring(t or "")
 		end,
 		SetDesc = function(t)
-			if sub then
-				sub.Text = tostring(t or "")
-			end
-		end,
+	if sub then
+		if type(t) == "table" then
+			local parts = {}
+			for _, v in ipairs(t) do table.insert(parts, tostring(v)) end
+			sub.Text = table.concat(parts, " -> ")
+		else
+			sub.Text = tostring(t or "")
+		end
+	end
+end,
 	}
 end
 
@@ -2501,8 +2507,14 @@ local function CreateParagraph(tabObj, title, content)
 			head.Text = tostring(t or "")
 		end,
 		SetDesc = function(t)
-			body.Text = tostring(t or "")
-		end,
+	if type(t) == "table" then
+		local parts = {}
+		for _, v in ipairs(t) do table.insert(parts, tostring(v)) end
+		body.Text = table.concat(parts, " -> ")
+	else
+		body.Text = tostring(t or "")
+	end
+end,
 	}
 end
 
