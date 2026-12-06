@@ -60,8 +60,8 @@ local COLOR = {
 	Row = Color3.fromRGB(255, 255, 255),
 	Sunken = Color3.fromRGB(11, 12, 16),
 	Stroke = Color3.fromRGB(255, 255, 255),
-	Text = Color3.fromRGB(238, 240, 246),
-	TextDim = Color3.fromRGB(150, 156, 172),
+	Text = Color3.fromRGB(255, 210, 210),
+    TextDim = Color3.fromRGB(220, 150, 151),
 	Accent = Color3.fromRGB(124, 92, 255),
 	Accent2 = Color3.fromRGB(61, 214, 245),
 	Danger = Color3.fromRGB(255, 92, 110),
@@ -1322,7 +1322,7 @@ local function CreateButton(tabObj, title, callback, desc)
 			ZIndex = 6,
 		}, row)
 	else
-	label.TextYAlignment = Enum.TextYAlignment.Center
+		label.Y.Scale = 0
 		label.Position = UDim2.fromOffset(14, 0)
 		label.Size = UDim2.new(1, -40, 1, 0)
 	end
@@ -3509,9 +3509,9 @@ task.spawn(function()
 	end
 end)
 
-if CONFIG.AutoDemo ~= false then
-	pcall(BuildDemo)
-end
+--if CONFIG.AutoDemo ~= false then
+	--pcall(BuildDemo)
+--end
 
 if CONFIG.StartVisible then
 	openWindow()
