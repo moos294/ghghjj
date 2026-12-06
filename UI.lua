@@ -2437,13 +2437,7 @@ local function CreateLabel(tabObj, text, desc)
 		end,
 		SetDesc = function(t)
 	if sub then
-		if type(t) == "table" then
-			local parts = {}
-			for _, v in ipairs(t) do table.insert(parts, tostring(v)) end
-			sub.Text = table.concat(parts, " -> ")
-		else
-			sub.Text = tostring(t or "")
-		end
+		sub.Text = tostring(t or "")
 	end
 end,
 	}
@@ -2507,13 +2501,7 @@ local function CreateParagraph(tabObj, title, content)
 			head.Text = tostring(t or "")
 		end,
 		SetDesc = function(t)
-	if type(t) == "table" then
-		local parts = {}
-		for _, v in ipairs(t) do table.insert(parts, tostring(v)) end
-		body.Text = table.concat(parts, " -> ")
-	else
-		body.Text = tostring(t or "")
-	end
+	body.Text = tostring(t or "")
 end,
 	}
 end
